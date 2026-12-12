@@ -1,0 +1,188 @@
+# speech-pipeline
+
+Распознавание речи с разметкой спикеров («кто что сказал») для записей **любой длины**,
+целиком на CPU. Без PyTorch: все модели работают через ONNX Runtime в
+[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+
+```
+[00:00:00] Speaker 1: Добрый день, давайте начнём обсуждение.
+[00:00:03] Speaker 2: Я подготовил короткий отчёт по прошлой неделе. Сроки по первому этапу мы выдерживаем.
+[00:00:09] Speaker 3: У меня есть вопрос по поводу бюджета.
+```
+
+## Как это работает
+
+```
+audio ──ffmpeg──> 16 kHz mono (memmap)
+        │
+        ├─ Silero VAD ───────────> участки речи
+        │                              │
+        │                     нарезка на чанки по паузам
+        │                              │
+        │          ┌───────────────────┴───────────────────┐
+        │      чанк 1 (+нахлёст)     чанк 2 (+нахлёст)   ...   ← диаризация каждого чанка
+        │          └──── глобальное сопоставление спикеров ─┘     (pyannote + CAM++)
+        │
+        └─ ASR по участкам речи (GigaAM) ─> слова с таймкодами ─> слово → спикер ─> реплики
+```
+
+1. **Декодирование.** ffmpeg переводит любой файл в 16 кГц моно float32 и пишет во временный
+   файл, который открывается как `np.memmap`. Сутки звука — около 5,5 ГБ, целиком в память
+   они не грузятся.
+2. **VAD.** Silero VAD находит участки речи. Они нужны и для ASR, и для выбора мест разреза.
+3. **Нарезка** (`chunking.py`). Время кластеризации растёт быстрее длины записи, поэтому
+   длинный файл диаризуется чанками (по умолчанию по 10 мин). Разрез ставится в середину
+   **самой длинной паузы** перед плановой границей, поэтому слова не рвутся. Соседние чанки
+   перекрываются, чтобы у диаризатора был контекст на краях. Каждый момент итогового текста
+   берётся ровно из одного чанка, поэтому дублей нет.
+4. **Сшивка спикеров** (`stitching.py`). «Спикер 0» в одном чанке никак не связан со
+   «спикером 0» в другом. Поэтому для каждого спикера хранится **центроид голоса** на всю
+   запись, и спикеры нового чанка сопоставляются с центроидами венгерским алгоритмом
+   по косинусной близости:
+   - два разных локальных спикера одного чанка никогда не сливаются в одного глобального;
+   - спикер, молчавший несколько чанков, получает свой прежний номер;
+   - если похожего голоса нет (близость ниже порога), заводится новый спикер;
+   - центроид обновляется скользящим средним: чем больше речи, тем больше её вес.
+5. **ASR.** GigaAM (RNN-T с пунктуацией) распознаёт каждый участок речи и отдаёт
+   таймкоды токенов, из них собираются слова.
+6. **Выравнивание** (`alignment.py`). Слово получает того спикера, с чьим отрезком оно
+   пересекается сильнее всего. Но границы диаризации часто сдвинуты на слово-два и режут
+   фразу между спикерами («Нет, не | хочу»). Поэтому спикер решается **голосованием по
+   фразе**: фразы режутся по точкам (их ставит ASR) и паузам, голос слова весит по его
+   длительности. В конце слова одного спикера склеиваются в реплики.
+
+Конвейер зависит только от интерфейсов (`interfaces.py`), а не от sherpa-onnx. Поэтому
+логика покрыта тестами на заглушках моделей: синтетический «разговор» проходит через
+несколько чанков, а тесты проверяют, что номера спикеров согласованы и слова на стыках
+не теряются и не дублируются.
+
+## Качество
+
+Синтетический диалог трёх голосов, 25 минут: WER 1,2 %, ошибка спикера 8,7 %, RTF 0,17
+(примерно 4 минуты на CPU). Нарезка со сшивкой не хуже обработки целиком.
+
+Методика, сравнение 8 ASR-моделей, 5 моделей эмбеддингов и 2 VAD, команды для
+воспроизведения: [docs/benchmarks.md](docs/benchmarks.md).
+
+## Установка
+
+Нужны Python 3.10+ и ffmpeg в `PATH`.
+
+```bash
+git clone https://github.com/<user>/speech-pipeline && cd speech-pipeline
+python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+python scripts/download_models.py                 # ~280 МБ в models/
+python scripts/download_models.py --list          # все модели каталога
+```
+
+## Использование
+
+```bash
+speech-pipeline meeting.m4a -o output              # output/meeting.{txt,json,srt}
+speech-pipeline day.mp3 --chunk-minutes 15 --threads 8 -f json
+speech-pipeline --help
+```
+
+Основные параметры:
+
+| Параметр | По умолчанию | Что делает |
+|---|---|---|
+| `--chunk-minutes` | 10 | длина чанка для диаризации |
+| `--overlap-seconds` | 20 | нахлёст соседних чанков |
+| `--cluster-threshold` | 1.0 | порог кластеризации внутри чанка (больше значит меньше спикеров) |
+| `--match-threshold` | 0.5 | минимальная косинусная близость, чтобы признать спикера знакомым |
+| `-n`, `--num-speakers` | нет | известное число спикеров: точное для записи из одного чанка, верхняя граница для длинных |
+| `--no-phrase-smoothing` | выкл. | решать спикера по каждому слову, а не по фразе |
+| `--asr` | giga-am-v4 | папка модели в `models/asr/` (`giga-am-v3`, `zipformer-ru`, ...) |
+| `--vad` | silero_vad.onnx | файл в `models/vad/` (`ten-vad.onnx`) |
+| `--embedding` | campplus_voxceleb.onnx | файл в `models/embedding/` |
+
+Как загружать ASR-модель (тип: NeMo transducer, icefall transducer, NeMo CTC, SenseVoice,
+Whisper, Qwen3-ASR), загрузчик записывает рядом с ней в `model.json`.
+
+Как библиотека:
+
+```python
+from pathlib import Path
+from speech_pipeline.audio import DecodedAudio
+from speech_pipeline.backends.sherpa import ModelPaths, load_models
+from speech_pipeline.pipeline import TranscriptionPipeline
+
+m = load_models(ModelPaths.discover(Path("models"), "giga-am-v4"))
+pipeline = TranscriptionPipeline(m.vad, m.diarizer, m.embedder, m.recognizer)
+with DecodedAudio(Path("meeting.m4a")) as audio:
+    transcript = pipeline.run(audio.samples, audio.sample_rate)
+for u in transcript.utterances:
+    print(u.speaker, round(u.start, 1), u.text)
+```
+
+## Структура
+
+```
+src/speech_pipeline/
+  domain.py          типы данных (Span, SpeakerTurn, Word, Utterance, ...)
+  interfaces.py      интерфейсы VAD / Diarizer / SpeakerEmbedder / SpeechRecognizer
+  audio.py           ffmpeg -> memmap
+  chunking.py        нарезка по паузам с нахлёстом
+  stitching.py       глобальное сопоставление спикеров
+  alignment.py       токены -> слова -> спикеры -> реплики
+  pipeline.py        сборка этапов
+  metrics.py         WER и доля времени с неверным спикером
+  output.py          txt / json / srt
+  backends/sherpa.py реализации на sherpa-onnx
+  cli.py
+scripts/             загрузка моделей, генерация демо, оценка, сравнение моделей
+docs/benchmarks.md   замеры и сравнение моделей
+tests/
+```
+
+## Модели
+
+| Этап | Модель | Лицензия |
+|---|---|---|
+| VAD | [Silero VAD](https://github.com/snakers4/silero-vad) | MIT |
+| Сегментация | [pyannote segmentation-3.0](https://huggingface.co/pyannote/segmentation-3.0) | MIT |
+| Эмбеддинги | [3D-Speaker CAM++ (VoxCeleb)](https://github.com/modelscope/3D-Speaker) | Apache-2.0 |
+| ASR | [GigaAM v4 / v3](https://github.com/salute-developers/GigaAM) | MIT |
+| ASR (опция) | [Zipformer ru](https://github.com/k2-fsa/icefall) | Apache-2.0 |
+| ASR (опция) | [NeMo FastConformer multilingual](https://huggingface.co/nvidia) | CC-BY-4.0 |
+| ASR (опция) | [NVIDIA Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) | CC-BY-4.0 |
+| ASR (опция) | [Whisper large-v3](https://github.com/openai/whisper) | MIT |
+| ASR (опция) | [Qwen3-ASR 0.6B](https://github.com/QwenLM/Qwen3-ASR) | Apache-2.0 |
+| ASR (опция) | [SenseVoice](https://github.com/FunAudioLLM/SenseVoice) (zh/en/ja/ko/yue) | FunASR Model License |
+| VAD (опция) | [TEN VAD](https://github.com/TEN-framework/ten-vad) | Apache-2.0 с доп. условиями |
+| Эмбеддинги (опция) | CAM++ zh/en, ERes2Net (3D-Speaker), ResNet34 (WeSpeaker), TitaNet-S (NeMo) | Apache-2.0 / CC-BY-4.0 |
+| TTS (демо) | [Piper ru_RU](https://github.com/rhasspy/piper) | MIT |
+
+ONNX-версии взяты из релизов sherpa-onnx, точные ссылки покажет
+`scripts/download_models.py --list`.
+
+Про sherpa-onnx:
+
+- репозиторий: [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
+  документация: [k2-fsa.github.io/sherpa/onnx](https://k2-fsa.github.io/sherpa/onnx/index.html);
+- каталог готовых моделей с описаниями:
+  [pretrained models](https://k2-fsa.github.io/sherpa/onnx/pretrained_models/index.html),
+  [VAD](https://k2-fsa.github.io/sherpa/onnx/vad/index.html),
+  [диаризация](https://k2-fsa.github.io/sherpa/onnx/speaker-diarization/index.html),
+  [эмбеддинги спикеров](https://k2-fsa.github.io/sherpa/onnx/speaker-identification/index.html);
+- файлы моделей в релизах GitHub:
+  [ASR и VAD](https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models),
+  [сегментация](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-segmentation-models),
+  [эмбеддинги](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+
+## Ограничения
+
+- Если говорят одновременно, слово достаётся одному спикеру — тому, с кем оно пересекается сильнее.
+- Голосование по фразе может отдать короткую реплику («Да.») соседу, если ASR не поставил
+  между ними точку и паузы нет. Отключается через `--no-phrase-smoothing`.
+- GigaAM v4 знает и русский, и английский, поэтому на смехе и вздохах иногда вставляет
+  «Yeah», «Okay». Для русских записей лучше `--asr giga-am-v3`.
+- Сшивка опирается на эмбеддинги из чанков. Если человек в разных чанках звучит очень
+  по-разному (другой микрофон), он может получить два номера. Помогает `--match-threshold`.
+- Нет потокового режима: файл обрабатывается целиком.
+
+## Лицензия
+
+MIT
