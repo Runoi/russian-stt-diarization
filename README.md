@@ -1,8 +1,20 @@
-# speech-pipeline
+# russian-stt-diarization
 
-Распознавание речи с разметкой спикеров («кто что сказал») для записей **любой длины**,
-целиком на CPU. Без PyTorch: все модели работают через ONNX Runtime в
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![ONNX Runtime](https://img.shields.io/badge/runtime-ONNX-lightgrey)
+![CPU only](https://img.shields.io/badge/inference-CPU%20only-orange)
+
+**STT (speech-to-text) с разметкой спикеров** («кто что сказал») для русскоязычных записей
+**любой длины**, целиком на CPU. Без PyTorch: все модели работают через ONNX Runtime в
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
+
+> **English:** a CPU-only speech-to-text (STT) pipeline with speaker diarization for Russian
+> audio of arbitrary length (hours of recordings). Silero VAD + pyannote segmentation +
+> CAM++ speaker embeddings + GigaAM ASR, all via ONNX Runtime (no PyTorch). Long files are
+> diarized in overlapping chunks and speakers are stitched globally with voice centroids and
+> the Hungarian algorithm. Output: TXT / JSON / SRT. The Python package and CLI are named
+> `speech-pipeline`.
 
 ```
 [00:00:00] Speaker 1: Добрый день, давайте начнём обсуждение.
@@ -61,15 +73,19 @@ audio ──ffmpeg──> 16 kHz mono (memmap)
 Синтетический диалог трёх голосов, 25 минут: WER 1,2 %, ошибка спикера 8,7 %, RTF 0,17
 (примерно 4 минуты на CPU). Нарезка со сшивкой не хуже обработки целиком.
 
-Методика, сравнение 8 ASR-моделей, 5 моделей эмбеддингов и 2 VAD, команды для
-воспроизведения: [docs/benchmarks.md](docs/benchmarks.md).
+> Диалог сгенерирован синтезатором речи (Piper), поэтому цифры показывают корректность
+> конвейера и сравнение моделей между собой. На живой речи с шумом, перебиваниями и
+> разными микрофонами WER и ошибка спикера будут выше.
+
+Методика, сравнение 8 ASR-моделей, 5 моделей эмбеддингов и 2 VAD на синтетике и на двух
+живых записях, команды для воспроизведения: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## Установка
 
 Нужны Python 3.10+ и ffmpeg в `PATH`.
 
 ```bash
-git clone https://github.com/<user>/speech-pipeline && cd speech-pipeline
+git clone https://github.com/Runoi/russian-stt-diarization && cd russian-stt-diarization
 python -m venv .venv && . .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
 python scripts/download_models.py                 # ~280 МБ в models/
@@ -77,6 +93,9 @@ python scripts/download_models.py --list          # все модели ката
 ```
 
 ## Использование
+
+Репозиторий называется `russian-stt-diarization`, а Python-пакет и команда CLI —
+`speech-pipeline` (так же в импортах `speech_pipeline`).
 
 ```bash
 speech-pipeline meeting.m4a -o output              # output/meeting.{txt,json,srt}
@@ -178,7 +197,8 @@ ONNX-версии взяты из релизов sherpa-onnx, точные сс�
 - Голосование по фразе может отдать короткую реплику («Да.») соседу, если ASR не поставил
   между ними точку и паузы нет. Отключается через `--no-phrase-smoothing`.
 - GigaAM v4 знает и русский, и английский, поэтому на смехе и вздохах иногда вставляет
-  «Yeah», «Okay». Для русских записей лучше `--asr giga-am-v3`.
+  «Yeah», «Okay» ([проверка на живых записях](docs/benchmarks.md#проверка-на-живых-записях)).
+  Для русских записей лучше `--asr giga-am-v3`.
 - Сшивка опирается на эмбеддинги из чанков. Если человек в разных чанках звучит очень
   по-разному (другой микрофон), он может получить два номера. Помогает `--match-threshold`.
 - Нет потокового режима: файл обрабатывается целиком.
