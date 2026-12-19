@@ -112,7 +112,7 @@ ASR = {
         "sense-voice", f"{_ASR}/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09.tar.bz2",
         "asr/sense-voice", "FunASR model license", {"type": "sense_voice"}),
 }
-DEFAULT_ASR = "giga-am-v4"
+DEFAULT_ASR = "giga-am-v3"
 
 
 def _download(url: str, dest: Path) -> None:

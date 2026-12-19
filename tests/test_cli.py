@@ -91,7 +91,7 @@ def test_missing_model_is_named_and_exit_code_is_2(
 ) -> None:
     """Модель из командной строки ищется и называется в сообщении, если её нет."""
     for name in ("vad/silero_vad.onnx", "segmentation/model.int8.onnx",
-                 "embedding/campplus_voxceleb.onnx", "asr/giga-am-v4/tokens.txt"):
+                 "embedding/campplus_voxceleb.onnx", "asr/giga-am-v3/tokens.txt"):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).touch()
     with caplog.at_level(logging.ERROR):

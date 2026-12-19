@@ -27,7 +27,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("-f", "--formats", default="txt,json,srt",
                         help=f"comma-separated: {','.join(WRITERS)}")
     parser.add_argument("--models-dir", type=Path, default=Path("models"))
-    parser.add_argument("--asr", default="giga-am-v4", help="folder name under models/asr")
+    parser.add_argument("--asr", default="giga-am-v3", help="folder name under models/asr")
     parser.add_argument("--vad", default="silero_vad.onnx", help="file name under models/vad")
     parser.add_argument("--embedding", default="campplus_voxceleb.onnx",
                         help="file name under models/embedding")

@@ -8,12 +8,19 @@ version = "0.1.0"
 description = "CPU speech-to-text with speaker diarization for long recordings (sherpa-onnx)"
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "Roman Seleznev (Runoi)", email = "hapyy3@gmail.com" }]
+keywords = ["speech-to-text", "stt", "diarization", "russian", "onnx", "sherpa-onnx", "gigaam"]
 requires-python = ">=3.10"
 dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "sherpa-onnx>=1.12",
 ]
+
+[project.urls]
+Repository = "https://github.com/Runoi/russian-stt-diarization"
+Documentation = "https://github.com/Runoi/russian-stt-diarization/blob/main/docs/benchmarks.md"
+Issues = "https://github.com/Runoi/russian-stt-diarization/issues"
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "mypy>=1.11"]

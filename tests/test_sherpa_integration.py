@@ -27,7 +27,7 @@ SECONDS = 53.0  # first eight turns of the demo, three voices
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.skipif(
-        not (MODELS / "asr" / "giga-am-v4").is_dir() or not DEMO.is_file(),
+        not (MODELS / "asr" / "giga-am-v3").is_dir() or not DEMO.is_file(),
         reason="models or demo dialogue not downloaded",
     ),
 ]
@@ -38,7 +38,7 @@ def models() -> object:
     from speech_pipeline.backends.sherpa import ModelPaths, load_models
 
     # synthetic Piper voices need a lower threshold than real speech (docs/benchmarks.md)
-    return load_models(ModelPaths.discover(MODELS, "giga-am-v4"), cluster_threshold=0.75)
+    return load_models(ModelPaths.discover(MODELS, "giga-am-v3"), cluster_threshold=0.75)
 
 
 @pytest.fixture(scope="module")
